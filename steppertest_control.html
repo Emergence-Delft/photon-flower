@@ -1,0 +1,1291 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Photon flower – motor control</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1d2330; --muted:#6b7280; --line:#e3e6eb; --accent:#2563eb; --red:#dc2626; --green:#16a34a; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.4 system-ui,-apple-system,Segoe UI,sans-serif; background:var(--bg); color:var(--ink); }
+  main { max-width:1240px; margin:24px auto; padding:0 16px; display:grid; gap:14px; }
+  .cols { display:grid; grid-template-columns:1fr 1fr; gap:14px; align-items:start; }
+  .col { display:grid; gap:14px; min-width:0; }
+  @media (max-width:900px) { .cols { grid-template-columns:1fr; } }
+  h1 { font-size:20px; margin:0; }
+  h2 { font-size:15px; margin:0; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; }
+  .row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  .between { justify-content:space-between; }
+  button { font:inherit; padding:8px 14px; border-radius:8px; border:1px solid var(--line); background:#fff; cursor:pointer; }
+  button:hover:not(:disabled) { border-color:var(--accent); }
+  button:disabled { opacity:.45; cursor:default; }
+  button.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
+  button.danger { background:var(--red); color:#fff; border-color:var(--red); font-weight:600; }
+  .seg { display:inline-flex; border:1px solid var(--line); border-radius:8px; overflow:hidden; }
+  .seg button { border:0; border-radius:0; }
+  .seg button.active { background:var(--accent); color:#fff; }
+  input[type=range] { flex:1; min-width:200px; }
+  input[type=number] { width:90px; font:inherit; padding:6px; border:1px solid var(--line); border-radius:6px; }
+  .big { font-size:30px; font-weight:600; font-variant-numeric:tabular-nums; }
+  .muted { color:var(--muted); font-size:13px; }
+  .dot { width:10px; height:10px; border-radius:50%; background:#bbb; display:inline-block; }
+  .dot.on { background:var(--green); }
+  .stats { display:grid; grid-template-columns:auto 1fr 1fr; gap:6px 16px; align-items:baseline; }
+  .stats .num { text-align:right; }
+  #log { height:120px; overflow:auto; font:12px ui-monospace,Consolas,monospace; background:#f3f4f6; border-radius:6px; padding:8px; white-space:pre-wrap; }
+  label { display:flex; gap:6px; align-items:center; }
+  .hidden { display:none !important; }
+  .alerts { display:grid; gap:8px; }
+  .alert { display:flex; gap:10px; align-items:flex-start; padding:10px 12px; border-radius:8px; border:1px solid; }
+  .alert.err { background:#fef2f2; border-color:#fecaca; color:#7f1d1d; }
+  .alert.warn { background:#fffbeb; border-color:#fde68a; color:#78350f; }
+  .alert b { display:block; }
+  .alert .x { margin-left:auto; border:0; background:none; padding:0 4px; font-size:18px; line-height:1; color:inherit; cursor:pointer; }
+  .status { display:grid; grid-template-columns:14px auto 1fr; gap:6px 10px; align-items:baseline; }
+  .status .d { width:10px; height:10px; border-radius:50%; background:#bbb; align-self:center; }
+  .d.ok { background:var(--green); } .d.warn { background:#f59e0b; } .d.err { background:var(--red); } .d.off { background:#bbb; }
+  .status .hint { color:var(--muted); font-size:13px; }
+  #log .e { color:var(--red); } #log .w { color:#b45309; }
+  .twin { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
+  .twin svg { width:100%; height:auto; max-height:140px; background:#f8fafc; border:1px solid var(--line); border-radius:8px; }
+  .sim-tag { background:#7c3aed; color:#fff; font-size:12px; padding:2px 8px; border-radius:99px; }
+  button.sim { border-color:#7c3aed; color:#7c3aed; }
+  /* Expandable sections: look clickable */
+  summary { cursor:pointer; display:flex; gap:10px; align-items:center; list-style:none;
+            margin:-6px -8px; padding:6px 8px; border-radius:8px; user-select:none; }
+  summary::-webkit-details-marker { display:none; }
+  summary:hover { background:#eef2ff; }
+  summary::before { content:'▸'; display:inline-grid; place-items:center; width:22px; height:22px; border-radius:50%;
+                    background:#eef2ff; color:var(--accent); font-size:13px; transition:transform .15s; }
+  details[open] > summary::before { transform:rotate(90deg); }
+  summary::after { content:'Show'; margin-left:auto; font-size:12px; color:var(--accent); font-weight:600;
+                   border:1px solid #c7d2fe; border-radius:99px; padding:2px 10px; }
+  details[open] > summary::after { content:'Hide'; }
+  summary.muted { color:var(--ink); font-size:14px; }
+  #sumDot { width:10px; height:10px; border-radius:50%; display:inline-block; }
+  .loopgrid { display:grid; grid-template-columns:1fr 1fr; gap:8px 16px; margin-top:12px; }
+  .loopgrid label { justify-content:space-between; }
+  .loopgrid input { width:80px; }
+  .loopgrid label span { display:flex; gap:6px; align-items:center; width:118px; justify-content:flex-end; }
+  .badge { font-size:12px; padding:2px 8px; border-radius:99px; background:#eef2ff; color:var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <div class="row between">
+    <h1>Stepper test</h1>
+    <div class="row"><span id="connDot" class="dot"></span><button id="simBtn" class="sim" title="Test everything without hardware">Simulate</button><button id="connect" class="primary" title="Chrome or Edge only. Close the Arduino Serial Monitor first, otherwise the port is busy.">Connect</button></div>
+  </div>
+
+  <div class="alerts" id="alerts"></div>
+
+  <div class="cols">
+  <div class="col">
+  <div class="card row between">
+    <div class="row">
+      <div class="seg"><button id="modeSync">Synced</button><button id="modeSep">Separate</button><button id="modeLoop">Loop</button></div>
+      <span id="switching" class="badge hidden">switching…</span>
+    </div>
+    <div class="row"><button id="stopAll">Stop</button><button id="estop" class="danger" title="Esc">E-STOP</button></div>
+  </div>
+
+  <div class="card" id="syncPanel">
+    <div class="row between"><h2>Both motors</h2><span><span id="val0">0</span> rpm</span></div>
+    <div class="row" style="margin-top:10px"><input type="range" id="sl0" min="-300" max="300" step="0.5" value="0"></div>
+    <div class="row" style="margin-top:10px">
+      <button data-m="0" data-rpm="-12">◀ 12</button><button data-m="0" data-rpm="-6">◀ 6</button>
+      <button data-m="0" data-rpm="0">0</button>
+      <button data-m="0" data-rpm="6">6 ▶</button><button data-m="0" data-rpm="12">12 ▶</button>
+    </div>
+  </div>
+
+  <div class="card hidden" id="sepPanel">
+    <div class="row between"><h2>Motor 1</h2><span><span id="val1">0</span> rpm</span></div>
+    <div class="row" style="margin-top:10px"><input type="range" id="sl1" min="-300" max="300" step="0.5" value="0"></div>
+    <div class="row" style="margin-top:10px">
+      <button data-m="1" data-rpm="-6">◀ 6</button><button data-m="1" data-rpm="0">0</button><button data-m="1" data-rpm="6">6 ▶</button>
+    </div>
+    <hr style="border:0;border-top:1px solid var(--line);margin:16px 0">
+    <div class="row between"><h2>Motor 2</h2><span><span id="val2">0</span> rpm</span></div>
+    <div class="row" style="margin-top:10px"><input type="range" id="sl2" min="-300" max="300" step="0.5" value="0"></div>
+    <div class="row" style="margin-top:10px">
+      <button data-m="2" data-rpm="-6">◀ 6</button><button data-m="2" data-rpm="0">0</button><button data-m="2" data-rpm="6">6 ▶</button>
+    </div>
+  </div>
+
+  <div class="card hidden" id="loopPanel">
+    <div class="row between"><h2>Loop</h2><span class="muted" id="loopLive">idle</span></div>
+    <div class="loopgrid">
+      <label>Start at <span><input type="number" id="lFrom" step="0.5" min="0"> mm</span></label>
+      <label>Length <span><input type="number" id="lLen" step="0.5" min="0.5"> mm</span></label>
+      <label>Time per loop <span><input type="number" id="lTime" step="1" min="1"> s</span></label>
+      <label>Speed <span><input type="number" id="lRpm" step="0.5" min="0.5" max="300"> rpm</span></label>
+      <label>Pause at ends <span><input type="number" id="lPause" step="0.5" min="0"> s</span></label>
+      <label>Run for <span><input type="number" id="lRun" step="1" min="0"> min</span></label>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <span class="muted">Set the pace by</span>
+      <div class="seg"><button id="byTime">time per loop</button><button id="bySpeed">speed</button></div>
+    </div>
+    <div class="row" style="margin-top:8px" id="lSpeedRow">
+      <input type="range" id="lRpmSl" min="0.5" max="300" step="0.5" value="30">
+    </div>
+    <p class="muted" style="margin:8px 0 0" id="loopInfo"></p>
+    <div class="row" style="margin-top:10px">
+      <button id="loopHome" class="hidden">⌂ Home first</button>
+      <button id="loopFull" title="Start at the margin and use the whole safe range of the screw (like the old sweep sketch)">↔ Full range</button>
+      <button id="loopGo" class="primary">▶ Start loop</button>
+      <button id="loopStop">Stop</button>
+    </div>
+  </div>
+
+  <div class="card" id="statusCard">
+    <div class="row"><span class="d off" id="sumDot"></span><h2>Status</h2><span class="muted" id="statusSummary">not connected</span></div>
+    <div class="status" id="status" style="margin-top:10px"></div>
+    <p class="muted" style="margin:10px 0 0">Motor rows show real driver checks only with Driver diagnostics on (Advanced, needs the UA wires). Without them, a motor with drivers ON should feel stiff by hand; if not, check its 12–24 V supply and cable.</p>
+    <details style="margin-top:10px">
+      <summary class="muted">Messages (advanced)</summary>
+      <div id="log" style="margin-top:8px"></div>
+    </details>
+  </div>
+
+  <details class="card">
+    <summary><b>Advanced</b></summary>
+    <div class="row" style="margin-top:12px">
+      <label>Acceleration <input type="number" id="accel" value="30" min="1" max="500" step="1"> rpm/s</label>
+      <button id="setAccel">Set</button>
+    </div>
+    <div class="row" style="margin-top:12px">
+      <span class="muted">Drivers <b id="drivers">–</b></span>
+      <button id="enOn">On</button>
+      <button id="enOff">Off</button>
+      <button id="zero">Zero positions</button>
+    </div>
+    <div class="row" style="margin-top:12px">
+      <label>Screw travel <input type="number" id="travel" step="1" min="1"> mm</label>
+      <label>Margin <input type="number" id="margin" step="0.5" min="0"> mm</label>
+      <button id="setTravel">Set</button>
+    </div>
+    <div class="row" style="margin-top:12px">
+      <span class="muted">Move slider:</span>
+      <button data-jog="-10">◀ 10 mm</button><button data-jog="-1">◀ 1 mm</button><button data-jog="1">1 mm ▶</button><button data-jog="10">10 mm ▶</button>
+      <label>to <input type="number" id="gotoMm" step="0.5" style="width:70px"> mm</label><button id="gotoBtn">Go</button>
+    </div>
+    <div class="row" style="margin-top:12px">
+      <label><input type="checkbox" id="esOn"> Use end stops</label>
+      <label title="Tick if the page shows a switch as pressed when it isn't (and the other way round)"><input type="checkbox" id="esLow"> Switch reads LOW when pressed</label>
+      <button id="homeBtn">⌂ Home</button>
+      <button id="measureBtn" title="Home, then drive to the MAX switch and save the distance as the screw travel">Measure travel</button>
+    </div>
+    <div class="row" style="margin-top:12px">
+      <label title="Needs the UA wires: motor 1 TX 10 / RX 11, motor 2 TX 12 / RX 13"><input type="checkbox" id="diagOn"> Driver diagnostics (UA wired)</label>
+    </div>
+    <div class="row" style="margin-top:12px" title="12 V LED strip on GPIO 38, solid white">
+      <label><input type="checkbox" id="lightOn" checked> Light</label>
+      <input type="range" id="lightPct" min="1" max="100" value="100" style="width:120px"> <span id="lightVal" class="muted">100%</span>
+      <label>LEDs <input type="number" id="ledN" min="1" max="300" value="60" style="width:60px"></label>
+    </div>
+    <div class="row" style="margin-top:12px">
+      <span class="muted" title="Takes effect right away when stopped. While moving, the motors ramp down first, then it flips.">Reverse:</span>
+      <label><input type="checkbox" id="inv1"> Motor 1</label>
+      <label><input type="checkbox" id="inv2"> Motor 2</label>
+    </div>
+    <p class="muted" style="margin:12px 0 0">End stops: MIN → GPIO 1, MAX → GPIO 2, G → GND (V not connected). With end stops, Home sets 0 mm at the MIN switch; without them, 0 mm is where the slider was at start-up or at "Zero positions". Jog ignores the margins (to find the start); Go and Loop stay inside them. Keys: ← / → motor 1 (both when synced), A / D motor 2, space = stop, Esc = E-stop.</p>
+  </details>
+
+  </div>
+
+  <div class="col">
+  <div class="card stats">
+    <span></span><span class="muted num">rpm</span><span class="muted num">rev</span>
+    <b>Motor 1</b><span class="big num" id="rpm1">–</span><span class="big num" id="revs1">–</span>
+    <b>Motor 2</b><span class="big num" id="rpm2">–</span><span class="big num" id="revs2">–</span>
+  </div>
+
+  <div class="card" id="twinCard">
+    <div class="row between" style="margin-bottom:10px">
+      <h2 id="twinTitle" title="TR8x2 lead screw: 2 mm per revolution; bar = 0–40 mm.">Motion</h2><span class="sim-tag" id="twinTag" style="background:#9ca3af">not connected</span>
+    </div>
+    <div class="twin" id="twin"></div>
+    <div class="row between" style="margin-top:12px">
+      <b style="font-size:14px" title="Both motors drive the same slider through two parallel TR8x2 lead screws (2 mm per revolution). If they don't move exactly together the slider skews (racks).">Slider (top view)</b>
+      <span class="muted" id="sliderTxt"></span>
+    </div>
+    <svg viewBox="0 0 600 120" style="width:100%;height:auto;background:#f8fafc;border:1px solid var(--line);border-radius:8px;margin-top:6px">
+      <text x="14" y="34" font-size="11" fill="#6b7280">M1</text><text x="14" y="94" font-size="11" fill="#6b7280">M2</text>
+      <line x1="40" y1="30" x2="580" y2="30" stroke="#9ca3af" stroke-width="5" stroke-dasharray="2 3"/>
+      <line x1="40" y1="90" x2="580" y2="90" stroke="#9ca3af" stroke-width="5" stroke-dasharray="2 3"/>
+      <rect id="slMarL" y="22" height="76" fill="#fee2e2"/><rect id="slMarR" y="22" height="76" fill="#fee2e2"/>
+      <rect id="slLoop" y="22" height="76" fill="#dbeafe" class="hidden"/>
+      <rect id="esMinMark" x="34" y="18" width="6" height="84" rx="2" fill="#9ca3af"/>
+      <rect id="esMaxMark" x="580" y="18" width="6" height="84" rx="2" fill="#9ca3af"/>
+      <polygon id="slCar" points="" fill="#2563eb" fill-opacity=".85"/>
+      <text id="slArr1" y="18" font-size="13" text-anchor="middle"></text>
+      <text id="slArr2" y="112" font-size="13" text-anchor="middle"></text>
+      <text x="40" y="116" font-size="10" fill="#6b7280">0 mm</text><text x="580" y="116" font-size="10" fill="#6b7280" text-anchor="end" id="slTravel">40 mm</text>
+    </svg>
+    <div class="row between" style="margin-top:12px">
+      <b style="font-size:14px" title="Assumed: one petal end fixed, the other on the slider. Flat at 0 mm; + mm pushes the slider toward the fixed end. Bulge ≈ (2/π)·√(d·(L−d)).">Petal</b>
+      <label class="muted">length <input type="number" id="petalL" value="600" min="100" max="2000" step="10" style="width:80px"> mm</label>
+    </div>
+    <svg viewBox="0 0 600 150" id="petalSvg" style="width:100%;height:auto;background:#f8fafc;border:1px solid var(--line);border-radius:8px;margin-top:6px">
+      <line x1="10" y1="120" x2="590" y2="120" stroke="#9ca3af" stroke-width="3"/>
+      <path id="petalPath" d="" fill="none" stroke="#ec4899" stroke-width="5" stroke-linecap="round"/>
+      <rect id="slA" width="22" height="16" y="112" rx="3" fill="#2563eb"/>
+      <rect id="slB" width="22" height="16" y="112" rx="3" fill="#2563eb"/>
+      <text x="300" y="145" font-size="12" text-anchor="middle" fill="#6b7280" id="petalTxt"></text>
+    </svg>
+    <details style="margin-top:10px" id="faultBox" class="hidden">
+      <summary class="muted">Test a fault</summary>
+      <div class="row" style="margin-top:8px">
+        <button id="fUnplug">Unplug USB</button>
+        <button id="fBrown">Power dip</button>
+        <button id="fFreeze">Freeze board</button>
+        <label><input type="checkbox" id="fM2"> Motor 2 unpowered</label>
+      </div>
+    </details>
+  </div>
+  </div>
+  </div>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+let port, writer, reader, readDone, hbTimer;
+let synced = true, curMode = 1;
+const sendTimers = {};
+const enc = new TextEncoder();
+
+function log(msg, cls) {
+  const l = $('log');
+  const line = document.createElement('div');
+  if (cls) line.className = cls;
+  line.textContent = new Date().toLocaleTimeString() + '  ' + msg;
+  l.appendChild(line);
+  l.scrollTop = l.scrollHeight;
+}
+
+// ---------- Errors: shown as banners at the top + in the log ----------
+const alerts = new Map();   // key -> element
+function showAlert(key, level, title, fix) {
+  log((level === 'err' ? 'ERROR: ' : 'WARNING: ') + title + (fix ? ' – ' + fix : ''), level === 'err' ? 'e' : 'w');
+  clearAlert(key);
+  const el = document.createElement('div');
+  el.className = 'alert ' + level;
+  el.innerHTML = '<div><b></b><span></span></div><button class="x" title="Dismiss">×</button>';
+  el.querySelector('b').textContent = (level === 'err' ? '⛔ ' : '⚠️ ') + title;
+  el.querySelector('span').textContent = fix || '';
+  el.querySelector('.x').onclick = () => clearAlert(key);
+  $('alerts').prepend(el);
+  alerts.set(key, el);
+}
+function clearAlert(key) { const el = alerts.get(key); if (el) { el.remove(); alerts.delete(key); } }
+
+// ---------- Connection status per component ----------
+const ROWS = [
+  ['browser', 'Browser (Web Serial)'],
+  ['usb',     'USB link to ESP32'],
+  ['sketch',  'Sketch on ESP32'],
+  ['cmds',    'Commands'],
+  ['safety',  'Safety heartbeat'],
+  ['drivers', 'Drivers (EN)'],
+  ['m1',      'Motor 1'],
+  ['m2',      'Motor 2'],
+  ['es',      'End stops'],
+];
+ROWS.forEach(([id, label]) => {
+  $('status').insertAdjacentHTML('beforeend',
+    `<span class="d off" id="d_${id}"></span><b>${label}</b><span><span id="v_${id}">–</span> <span class="hint" id="h_${id}"></span></span>`);
+});
+function setStatus(id, level, value, hint) {
+  $('d_' + id).className = 'd ' + level;
+  $('v_' + id).textContent = value;
+  $('h_' + id).textContent = hint || '';
+  // one-line summary for the collapsed Status card
+  const rank = { err: 3, warn: 2, off: 1, ok: 0 };
+  let worst = null;
+  ROWS.forEach(([rid, label]) => {
+    const lv = $('d_' + rid).className.split(' ')[1];
+    if (!worst || rank[lv] > rank[worst.lv]) worst = { lv, label, val: $('v_' + rid).textContent };
+  });
+  $('sumDot').className = 'd ' + worst.lv;
+  $('statusSummary').textContent = worst.lv === 'ok' ? 'all OK' :
+    worst.lv === 'off' ? 'not connected' : worst.label + ': ' + worst.val;
+}
+function resetBoardStatus(why) {
+  setStatus('sketch', 'off', why || 'not connected');
+  setStatus('cmds', 'off', '–');
+  setStatus('safety', 'off', '–');
+  setStatus('drivers', 'off', 'unknown');
+  setStatus('m1', 'off', 'unknown', '');
+  setStatus('m2', 'off', 'unknown', '');
+  setStatus('es', 'off', 'unknown', '');
+}
+if ('serial' in navigator) setStatus('browser', 'ok', 'supported');
+else setStatus('browser', 'err', 'NOT supported', 'use Chrome or Edge on a computer');
+setStatus('usb', 'off', 'not connected', 'click Connect');
+resetBoardStatus();
+
+// Commands waiting for OK / E from the board
+let pending = [];
+
+async function send(line) {
+  if (!writer) {
+    if (line !== 'hb') showAlert('notconn', 'err', 'Not connected: command "' + line + '" was not sent.', 'Click Connect first.');
+    return;
+  }
+  if (line !== 'hb') pending.push({ cmd: line, t: Date.now() });
+  try { await writer.write(enc.encode(line + '\n')); }
+  catch (e) { showAlert('send', 'err', 'Could not send "' + line + '" to the ESP32.', e.message + ' – check the USB cable, then reconnect.'); }
+}
+
+function setControls(on) {
+  document.querySelectorAll('main button:not(#connect):not(#simBtn), main input').forEach(el => el.disabled = !on);
+  $('connDot').classList.toggle('on', on);
+  $('simBtn').disabled = on;
+  $('connect').textContent = on ? 'Disconnect' : 'Connect';
+}
+
+// mode: 0 separate, 1 synced, 2 loop
+function showMode(m) {
+  curMode = m; synced = m !== 0;
+  $('modeSep').classList.toggle('active', m === 0);
+  $('modeSync').classList.toggle('active', m === 1);
+  $('modeLoop').classList.toggle('active', m === 2);
+  $('sepPanel').classList.toggle('hidden', m !== 0);
+  $('syncPanel').classList.toggle('hidden', m !== 1);
+  $('loopPanel').classList.toggle('hidden', m !== 2);
+}
+showMode(1);
+setControls(false);
+
+async function connect() {
+  if (!('serial' in navigator)) { showAlert('browser', 'err', 'This browser cannot talk to USB devices.', 'Open this page in Chrome or Edge on a computer.'); return; }
+  try {
+    port = await navigator.serial.requestPort();
+  } catch (e) { log('No port chosen.'); port = null; return; }
+  try {
+    await port.open({ baudRate: 115200 });
+  } catch (e) {
+    port = null;
+    const busy = /open|access|busy|use/i.test(e.message);
+    showAlert('open', 'err', 'Could not open the USB port.',
+      busy ? 'The port is probably in use: close the Arduino Serial Monitor (or another tab using it) and try again.'
+           : e.message + ' – unplug and replug the ESP32, then try again.');
+    setStatus('usb', 'err', 'could not open', busy ? 'port busy' : '');
+    return;
+  }
+  if (sim) { sim.kill(); sim = null; }
+  writer = port.writable.getWriter();
+  ['open', 'usblost', 'notconn', 'nostatus', 'stale', 'oldsketch'].forEach(clearAlert);
+  pending = []; lastUp = -1; warnedOld = false; anyData = false; loopFilled = false;
+  setControls(true);
+  setStatus('usb', 'ok', 'connected');
+  setStatus('sketch', 'warn', 'waiting for data…');
+  log('Connected');
+  hbTimer = setInterval(() => send('hb'), 500);
+  lastStatus = 0;
+  setTimeout(checkStatus, 2500);
+  readLoop();
+}
+
+async function disconnect() {
+  clearInterval(hbTimer); hbTimer = null;
+  await send('stop');
+  if (sim) { sim.kill(); sim = null; $('simBtn').disabled = false; }
+  try { writer.releaseLock(); } catch {}
+  try { await reader.cancel(); await readDone; } catch {}
+  try { await port.close(); } catch {}
+  writer = null; port = null;
+  setControls(false);
+  setStatus('usb', 'off', 'not connected', 'click Connect');
+  resetBoardStatus();
+  log('Disconnected');
+}
+
+async function readLoop() {
+  const decoder = new TextDecoderStream();
+  readDone = port.readable.pipeTo(decoder.writable).catch(() => {});
+  reader = decoder.readable.getReader();
+  let buf = '';
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += value;
+      let i;
+      while ((i = buf.indexOf('\n')) >= 0) {
+        handleLine(buf.slice(0, i).trim());
+        buf = buf.slice(i + 1);
+      }
+    }
+  } catch (e) {
+    connectionLost();
+  }
+}
+
+function connectionLost() {
+  clearInterval(hbTimer); hbTimer = null;
+  writer = null; port = null;
+  setControls(false);
+  setStatus('usb', 'err', 'LOST', 'cable unplugged or board reset hard');
+  resetBoardStatus('no connection');
+  showAlert('usblost', 'err', 'USB connection to the ESP32 was lost.', 'Check the USB cable, then click Connect again. The motors stop automatically when contact is lost.');
+}
+
+let lastStatus = 0, warnedOld = false, anyData = false;
+let lastUp = -1;
+function checkStatus() {
+  if (!writer || lastStatus) return;
+  if (anyData) {
+    setStatus('sketch', 'err', 'no status', 'data arrives but not from this sketch');
+    showAlert('nostatus', 'err', 'The ESP32 sends data, but not from steppertest_sync.',
+      'Upload the newest steppertest_sync.ino (board: ESP32S3 Dev Module; USB CDC On Boot = Enabled on the USB port, Disabled on the COM port).');
+  } else {
+    setStatus('sketch', 'err', 'SILENT', 'nothing received');
+    showAlert('nostatus', 'err', 'Nothing received from the ESP32.',
+      'Check: right COM port chosen, sketch uploaded, Arduino Serial Monitor closed, USB CDC On Boot set for the port you use (USB = Enabled, COM = Disabled). Then press the board\'s RST button.');
+  }
+}
+
+// ---------- Driver diagnostics (TMC2209 over UART) ----------
+function driverVerdict(st, i) {
+  if (!st.diag || !st.drv) return null;
+  const d = st.drv[i];
+  if (!d.ok) return { level: 'err', text: 'NO ANSWER: no motor power (VIN) or UA wire loose' };
+  if (d.ot) return { level: 'err', text: 'OVERHEATED: driver shut down' };
+  if (d.s2g) return { level: 'err', text: 'SHORT to ground in the motor cable' };
+  if (d.s2vs) return { level: 'err', text: 'SHORT to supply in the motor cable' };
+  if (d.uv) return { level: 'warn', text: 'supply dipped (undervoltage) since last check' };
+  if (d.ol && !d.stst) return { level: 'warn', text: 'coil may be DISCONNECTED (open load)' };
+  if (d.otpw) return { level: 'warn', text: 'getting hot (pre-warning)' };
+  return { level: 'ok', text: `driver OK · power OK · current ${d.cs}/31` };
+}
+const lastDiag = ['', ''];
+function diagAlerts(st) {
+  for (let i = 0; i < 2; i++) {
+    const v = driverVerdict(st, i), key = v ? v.level + v.text : '';
+    if (key === lastDiag[i]) continue;
+    lastDiag[i] = key;
+    if (v && v.level !== 'ok') showAlert('drv' + i, v.level, `Motor ${i + 1} driver: ${v.text}.`,
+      v.text.startsWith('NO ANSWER') ? 'Check the 12–24 V supply to that driver, and the UA wires (TX via 1 kΩ, RX direct).' :
+      v.text.includes('DISCONNECTED') ? 'Check the motor cable and connector (coil pairs 1+4 and 3+6).' :
+      v.text.includes('SHORT') ? 'Switch off motor power and check the motor cable for damaged insulation.' :
+      v.text.includes('hot') || v.text.includes('OVERHEATED') ? 'Let it cool down; check the heatsink / airflow and the current setting.' : '');
+    else clearAlert('drv' + i);
+  }
+}
+
+// ---------- End stops ----------
+let esSt = null;
+function showEndstops(st) {
+  const e = st.es; esSt = e;
+  if (!e) return;
+  if (!e.on) setStatus('es', 'off', 'not used', 'turn on under Advanced');
+  else {
+    const pressed = [e.min ? 'MIN pressed' : '', e.max ? 'MAX pressed' : ''].filter(Boolean).join(' + ');
+    setStatus('es', e.min && e.max ? 'err' : pressed ? 'warn' : e.homed ? 'ok' : 'warn',
+      (pressed || 'both free') + ' · ' + e.home,
+      e.min && e.max ? 'both read pressed: wrong polarity (Advanced) or cables unplugged' : !e.homed ? 'click Home before looping' : '');
+  }
+  $('esOn').checked = e.on; $('esLow').checked = e.low; $('diagOn').checked = !!st.diag;
+  if (st.light && document.activeElement !== $('lightPct') && document.activeElement !== $('ledN')) {
+    $('lightOn').checked = st.light.pct > 0;
+    if (st.light.pct > 0) $('lightPct').value = st.light.pct;
+    $('lightVal').textContent = st.light.pct > 0 ? st.light.pct + '%' : 'off';
+    $('ledN').value = st.light.n;
+  }
+  $('homeBtn').disabled = !e.on || !writer; $('measureBtn').disabled = !e.on || !writer;
+  $('loopHome').classList.toggle('hidden', !e.on);
+  $('loopHome').textContent = e.homed ? '⌂ Home again' : '⌂ Home first';
+}
+
+function handleLine(line) {
+  if (!line) return;
+  anyData = true;
+  if (line.startsWith('S ')) {
+    let st;
+    try { st = JSON.parse(line.slice(2)); } catch { return; }
+    if (!st.m || st.mode === undefined || st.loop === undefined || st.up === undefined) {
+      if (!warnedOld) {
+        warnedOld = true;
+        setStatus('sketch', 'err', 'OLD sketch', 'upload the newest steppertest_sync.ino');
+        showAlert('oldsketch', 'err', 'The ESP32 runs an older sketch.', 'Upload the newest steppertest_sync.ino from Downloads\\steppertest_sync.');
+      }
+      return;
+    }
+    if (!lastStatus) { clearAlert('nostatus'); clearAlert('stale'); }
+    if (lastUp >= 0 && st.up + 2 < lastUp) {
+      resetSliders();
+      showAlert('reboot', 'warn', 'The ESP32 restarted unexpectedly.', 'Look in Status > Messages for the start-up reason. A brown-out means the power dipped.');
+    }
+    lastUp = st.up;
+    lastStatus = Date.now();
+    liveSt = st; liveT = performance.now();
+    setStatus('sketch', 'ok', 'running', 'up ' + st.up + ' s');
+    setStatus('safety', hbTimer ? 'ok' : 'warn', hbTimer ? 'active' : 'off', 'motors stop if this page loses contact for 1.5 s');
+    setStatus('drivers', st.on ? 'ok' : 'warn', st.on ? 'ON' : 'OFF', st.on ? 'motors are powered and hold position' : 'motors are free and will not move');
+    $('drivers').textContent = st.on ? 'ON' : 'OFF';
+    driversState = st.on;
+    for (let i = 0; i < 2; i++) {
+      const m = st.m[i], rpm = m.rpm;
+      $('rpm' + (i + 1)).textContent = rpm.toFixed(1);
+      $('revs' + (i + 1)).textContent = m.revs.toFixed(2);
+      if (performance.now() - invClickAt > 600) $('inv' + (i + 1)).checked = !!m.inv;
+      const what = !st.on ? 'driver off' : (Math.abs(rpm) > 0.05 ? 'stepping at ' + rpm.toFixed(1) + ' rpm' : 'stopped, holding');
+      const dv = driverVerdict(st, i);
+      setStatus('m' + (i + 1), dv ? dv.level : (!st.on ? 'warn' : 'ok'), dv ? dv.text : what, dv ? what : 'commanded (no diagnostics)');
+    }
+    showEndstops(st);
+    diagAlerts(st);
+    $('switching').classList.toggle('hidden', !st.switching);
+    if (!st.switching && st.mode !== curMode) showMode(st.mode);
+    showLoop(st);
+    return;
+  }
+  if (line === 'OK') { pending.shift(); setStatus('cmds', 'ok', 'answered'); return; }
+  if (line.startsWith('E ')) {
+    // Some errors come by themselves (not as an answer to a command)
+    const unsolicited = /^E (Driver \d|Lost contact|MIN end stop|MAX end stop|The board restarted|Homing stopped)/.test(line);
+    const cmd = !unsolicited && pending.length ? pending.shift().cmd : null;
+    if (!unsolicited) setStatus('cmds', 'err', 'last command refused');
+    showAlert('board' + Date.now(), 'err', line.slice(2), cmd ? 'Command: "' + cmd + '"' : 'Reported by the ESP32.');
+    return;
+  }
+  if (line.startsWith('W ')) { showAlert('w' + Date.now(), 'warn', line.slice(2), 'Reported by the ESP32.'); return; }
+  if (line.startsWith('I ')) { log(line.slice(2)); return; }
+  if (/^rst:|^ESP-ROM/.test(line)) { log('ESP32 booting: ' + line); return; }
+  log(line);
+}
+
+setInterval(() => {
+  if (writer && lastStatus && Date.now() - lastStatus > 1500) {
+    lastStatus = 0;
+    ['rpm1','revs1','rpm2','revs2','drivers'].forEach(id => $(id).textContent = '–');
+    resetBoardStatus('NOT RESPONDING');
+    setStatus('sketch', 'err', 'NOT RESPONDING', 'no status for 1.5 s');
+    showAlert('stale', 'err', 'The ESP32 stopped sending status.', 'It may have crashed or restarted. Wait a few seconds; if it does not come back, press RST or reconnect.');
+  }
+  if (writer && pending.length && Date.now() - pending[0].t > 1500) {
+    const cmd = pending[0].cmd;
+    pending = [];
+    setStatus('cmds', 'err', 'no answer');
+    showAlert('noanswer', 'err', 'The ESP32 did not answer "' + cmd + '".', 'Check that the newest sketch is running and the status above is green.');
+  }
+}, 500);
+
+// m = 0: both (synced), 1 / 2: single motor (separate)
+let driversState = null;   // last known from status
+function setTarget(m, rpm) {
+  rpm = Math.round(Math.max(-300, Math.min(300, rpm)) * 10) / 10;
+  if (rpm !== 0 && driversState === false) { send('en 1'); driversState = true; }
+  $('sl' + m).value = rpm;
+  $('val' + m).textContent = rpm;
+  clearTimeout(sendTimers[m]);
+  sendTimers[m] = setTimeout(() => send(m === 0 ? 'speed ' + rpm : 'speed ' + m + ' ' + rpm), 60);
+}
+
+function resetSliders() { [0, 1, 2].forEach(m => { $('sl' + m).value = 0; $('val' + m).textContent = 0; }); }
+
+function switchMode(m) {
+  if (m === curMode) return;
+  resetSliders();
+  send('mode ' + m);
+  showMode(m);
+}
+
+// ---------- Loop mode ----------
+let loopFilled = false, loopTimer = null, loopSt = null, bySpeed = false, rpmTimer = null;
+const LOOP_IDS = ['lFrom', 'lLen', 'lTime', 'lPause', 'lRun'];
+function setPace(speed) {
+  bySpeed = speed;
+  $('byTime').classList.toggle('active', !speed); $('bySpeed').classList.toggle('active', speed);
+  $('lTime').disabled = speed; $('lRpm').disabled = !speed;
+  $('lSpeedRow').classList.toggle('hidden', !speed);
+}
+setPace(false);
+function sendLoopRpm() {
+  clearTimeout(rpmTimer);
+  rpmTimer = setTimeout(() => send('loopspeed ' + (bySpeed ? (+$('lRpm').value || 0) : 0)), 120);
+}
+function setLoopRpm(r) {
+  r = Math.round(Math.max(0.5, Math.min(300, r)) * 2) / 2;
+  $('lRpm').value = r; $('lRpmSl').value = Math.min(300, r);
+  loopPreview(); sendLoopRpm();
+}
+$('byTime').onclick = () => { setPace(false); loopPreview(); sendLoopRpm(); };
+$('bySpeed').onclick = () => { setPace(true); if (!(+$('lRpm').value)) $('lRpm').value = 30; setLoopRpm(+$('lRpm').value); };
+$('lRpm').oninput = () => setLoopRpm(+$('lRpm').value);
+$('lRpmSl').oninput = () => setLoopRpm(+$('lRpmSl').value);
+function loopCmd() { return 'loop ' + LOOP_IDS.map(id => +$(id).value || 0).join(' '); }
+// Same maths as the sketch, to preview speed and the shortest possible loop time
+function loopPreview() {
+  if (!loopSt) return;
+  const acc = (+loopSt.accel || 30) * 1600 / 60, d = (+$('lLen').value) * 800;
+  const T = +$('lTime').value, P = +$('lPause').value, t = T / 2 - P;
+  const mt = (dist, v, a) => v * v / a >= dist ? 2 * Math.sqrt(dist / a) : dist / v + v / a;
+  const minT = 2 * (mt(d, 300 * 1600 / 60, acc) + P);
+  const from = +$('lFrom').value, to = from + (+$('lLen').value);
+  const lo = loopSt.margin, hi = loopSt.travel - loopSt.margin;
+  let msg, bad = false;
+  if (from < lo || to > hi) { msg = `Outside the safe range ${lo.toFixed(1)}–${hi.toFixed(1)} mm (change it under Advanced).`; bad = true; }
+  else if (bySpeed) {
+    const v = (+$('lRpm').value) * 1600 / 60;
+    if (!(v > 0) || d <= 0) { msg = 'Set a speed above 0 rpm.'; bad = true; }
+    else {
+      const eff = 2 * (mt(d, v, acc) + P);
+      msg = `${from.toFixed(1)} → ${to.toFixed(1)} mm · ${(+$('lRpm').value).toFixed(1)} rpm (${(v / 800).toFixed(2)} mm/s) · one loop takes ≈ ${eff.toFixed(1)} s`;
+      $('lTime').value = eff.toFixed(1);
+    }
+  }
+  else if (d <= 0 || t <= 0 || t * t < 4 * d / acc) { msg = `Too fast: the shortest loop for this length is ${minT.toFixed(1)} s (or raise acceleration under Advanced).`; bad = true; }
+  else {
+    const v = Math.min(acc * (t - Math.sqrt(t * t - 4 * d / acc)) / 2, 8000);
+    msg = `${from.toFixed(1)} → ${to.toFixed(1)} mm · top speed ${(v * 60 / 1600).toFixed(1)} rpm (${(v / 800).toFixed(2)} mm/s) · shortest loop ${minT.toFixed(1)} s`;
+  }
+  $('loopInfo').textContent = msg;
+  $('loopInfo').style.color = bad ? 'var(--red)' : '';
+  $('loopGo').disabled = bad || !writer;
+  return !bad;
+}
+$('loopFull').onclick = () => {
+  if (!loopSt) return;
+  $('lFrom').value = (+loopSt.margin).toFixed(1);
+  $('lLen').value = Math.max(0.5, loopSt.travel - 2 * loopSt.margin).toFixed(1);
+  if (loopPreview()) send(loopCmd());
+};
+LOOP_IDS.forEach(id => $(id).oninput = () => {
+  if (!loopPreview()) return;
+  clearTimeout(loopTimer);
+  loopTimer = setTimeout(() => send(loopCmd()), 400);     // apply (also while running)
+});
+function showLoop(st) {
+  loopSt = { ...st.loop, travel: st.travel, margin: st.margin, accel: st.accel };
+  if (!loopFilled) {                                       // fill inputs with the board's saved settings once
+    loopFilled = true;
+    $('lFrom').value = st.loop.from; $('lLen').value = st.loop.len; $('lTime').value = st.loop.time;
+    $('lPause').value = st.loop.pause; $('lRun').value = st.loop.run;
+    if (st.loop.lrpm > 0) { $('lRpm').value = st.loop.lrpm; $('lRpmSl').value = Math.min(300, st.loop.lrpm); setPace(true); }
+    else { $('lRpm').value = st.loop.rpm.toFixed(1); setPace(false); }
+    $('travel').value = st.travel; $('margin').value = st.margin; $('accel').value = st.accel;
+  }
+  const L = st.loop, running = !['idle', 'moving'].includes(L.phase);
+  let txt = L.phase === 'idle' ? 'idle' : L.phase;
+  if (running) {
+    txt = `${L.phase} · loop ${L.n + 1}` + (L.last > 0 ? ` · last ${L.last.toFixed(1)} s` : '') +
+      (L.left >= 0 ? ` · ${Math.floor(L.left / 60)}:${String(Math.round(L.left % 60)).padStart(2, '0')} left` : '');
+  }
+  $('loopLive').textContent = txt;
+  $('loopLive').style.color = running ? 'var(--accent)' : '';
+  $('loopGo').textContent = running ? '↻ Restart loop' : '▶ Start loop';
+  if (document.activeElement && !LOOP_IDS.includes(document.activeElement.id)) loopPreview();
+}
+$('loopGo').onclick = () => { if (loopPreview()) { send(loopCmd()); send('loopspeed ' + (bySpeed ? (+$('lRpm').value || 0) : 0)); send('go'); } };
+$('loopStop').onclick = () => send('stop');
+$('esOn').onchange = e => send('endstops ' + (e.target.checked ? 1 : 0));
+$('esLow').onchange = e => send('esinvert ' + (e.target.checked ? 1 : 0));
+$('diagOn').onchange = e => send('diag ' + (e.target.checked ? 1 : 0));
+const sendLight = () => { const v = $('lightOn').checked ? +$('lightPct').value : 0; $('lightVal').textContent = v ? v + '%' : 'off'; send('light ' + v); };
+$('lightOn').onchange = sendLight;
+$('lightPct').oninput = () => { $('lightVal').textContent = $('lightPct').value + '%'; };
+$('lightPct').onchange = () => { $('lightOn').checked = true; sendLight(); };
+$('ledN').onchange = () => send('leds ' + Math.max(1, Math.min(300, Math.round(+$('ledN').value || 60))));
+const homeCmd = cmd => {
+  if (curMode === 0) { showAlert('jog', 'warn', 'Homing needs Synced or Loop mode.', 'Switch mode first, so both motors move together.'); return; }
+  send(cmd);
+};
+$('homeBtn').onclick = () => homeCmd('home');
+$('measureBtn').onclick = () => homeCmd('measure');
+$('loopHome').onclick = () => homeCmd('home');
+$('setTravel').onclick = () => { send('travel ' + $('travel').value); send('margin ' + $('margin').value); };
+document.querySelectorAll('[data-jog]').forEach(b => b.onclick = () => {
+  if (curMode === 0) { showAlert('jog', 'warn', 'Moving the slider needs Synced or Loop mode.', 'Switch mode first, so both motors move together.'); return; }
+  send('jog ' + b.dataset.jog);
+});
+$('gotoBtn').onclick = () => {
+  if (curMode === 0) { showAlert('jog', 'warn', 'Moving the slider needs Synced or Loop mode.', 'Switch mode first, so both motors move together.'); return; }
+  send('goto ' + $('gotoMm').value);
+};
+
+$('connect').onclick = () => port ? disconnect() : connect();
+$('simBtn').onclick = startSim;
+$('modeSync').onclick = () => switchMode(1);
+$('modeSep').onclick = () => switchMode(0);
+$('modeLoop').onclick = () => switchMode(2);
+[0, 1, 2].forEach(m => $('sl' + m).oninput = e => setTarget(m, +e.target.value));
+document.querySelectorAll('[data-rpm]').forEach(b => b.onclick = () => setTarget(+b.dataset.m, +b.dataset.rpm));
+$('stopAll').onclick = () => { resetSliders(); send('stop'); };
+$('estop').onclick = () => { resetSliders(); send('estop'); };
+$('setAccel').onclick = () => send('accel ' + $('accel').value);
+$('enOn').onclick = () => send('en 1');
+$('enOff').onclick = () => { resetSliders(); send('en 0'); };
+$('zero').onclick = () => send('zero');
+let invClickAt = -1e9;   // don't let a status line from before the click flip the box back
+$('inv1').onchange = e => { invClickAt = performance.now(); send('invert 1 ' + (e.target.checked ? 1 : 0)); };
+$('inv2').onchange = e => { invClickAt = performance.now(); send('invert 2 ' + (e.target.checked ? 1 : 0)); };
+
+document.addEventListener('keydown', e => {
+  if (!writer || (e.target.tagName === 'INPUT' && e.target.type === 'number')) return;
+  if (curMode === 2) {
+    const k2 = e.key.toLowerCase();
+    if (bySpeed && (k2 === 'arrowright' || k2 === 'arrowleft')) { setLoopRpm(+$('lRpm').value + (k2 === 'arrowright' ? 1 : -1)); e.preventDefault(); return; }
+    if (!['escape', ' '].includes(k2)) return;
+  }
+  const m1 = synced ? 0 : 1;
+  const k = e.key.toLowerCase();
+  if (k === 'arrowright') { setTarget(m1, +$('sl' + m1).value + 1); e.preventDefault(); }
+  else if (k === 'arrowleft') { setTarget(m1, +$('sl' + m1).value - 1); e.preventDefault(); }
+  else if (k === 'd' && !synced) setTarget(2, +$('sl2').value + 1);
+  else if (k === 'a' && !synced) setTarget(2, +$('sl2').value - 1);
+  else if (k === ' ') { $('stopAll').click(); e.preventDefault(); }
+  else if (k === 'escape') { $('estop').click(); }
+});
+
+// =====================================================================
+// DIGITAL TWIN: a simulated ESP32 running the same logic as steppertest_sync.ino
+// =====================================================================
+let sim = null;
+
+class SimBoard {
+  constructor(out) {
+    this.out = out;                 // function(line) -> page
+    this.SPR = 1600; this.SPM = 800; this.MAX_RPM = 300;
+    this.m2NoPower = false;
+    this.alive = false;
+    this.timer = null;
+    // "flash" settings survive reboots, like Preferences on the ESP32
+    this.cfg = { accel: 30, travel: 480, margin: 5, from: 5, len: 30, time: 40, pause: 0, run: 0, lrpm: 0, es: true, eslow: false, diag: false, light: 100, leds: 60, inv: [false, false] };
+    this.MAX_SWITCH_MM = 490;        // where the simulated MAX switch sits (MIN switch is at 0 mm)
+  }
+  r2s(r) { return r * this.SPR / 60; }
+  say(line) { if (this.alive && this.connected && !this.frozen) setTimeout(() => this.out(line), 0); }
+
+  boot(reason) {
+    this.alive = true; this.connected = true; this.frozen = false;
+    this.bootAt = performance.now();
+    this.driversOn = true; this.mode = 1; this.pendingMode = -1;
+    this.hbActive = false; this.lastHb = 0;
+    const keep = this.m ? this.m.map(m => m.physPos) : [2400, 2400];   // starts 3 mm from the MIN switch; shafts don't move on a reboot
+    this.m = [0, 1].map(k => ({ target: 0, current: 0, pos: 0, inv: this.cfg.inv[k], physPos: keep[k] }));
+    this.pendingInv = [-1, -1];
+    this.moveKind = null; this.moveTarget = 0; this.moveVmax = 0;
+    this.homed = false; this.hs = 'idle'; this.measure = false; this.seekStart = 0; this.esReported = false;
+    this.diagWas = [false, false];
+    this.lp = 'idle'; this.pauseUntil = 0; this.loopStart = 0; this.cycleStart = 0; this.cycles = 0; this.lastCycle = 0;
+    ['ESP-ROM:esp32c6-20220919 (simulated)', 'rst:0x15 (USB_UART_HPSYS),boot:0x1f (SPI_FAST_FLASH_BOOT)'].forEach(l => this.say(l));
+    const why = { usb: 'USB (port opened)', brownout: 'BROWN-OUT (supply voltage dipped)' }[reason] || 'power on';
+    this.say('I Stepper control ready (mode: SYNCED), start-up reason: ' + why);
+    this.say('I Position is 0 mm now: the slider is assumed to be at the start of the screw.');
+    if (reason === 'brownout') this.say('E The board restarted because its power dipped. Check the USB cable/port and that motor power is not shared with the ESP32.');
+    this.last = performance.now(); this.lastStatus = 0;
+    clearInterval(this.timer);
+    this.timer = setInterval(() => this.loop(), 5);
+  }
+  unplug() { this.connected = false; }                       // USB gone, board keeps running
+  kill() { this.alive = false; clearInterval(this.timer); }     // board switched off
+  moving() { return this.m[0].current !== 0 || this.m[1].current !== 0; }
+  endMoves() { this.moveKind = null; this.lp = 'idle'; }
+  estop() { this.m.forEach(m => { m.current = 0; m.target = 0; }); this.endMoves(); this.hs = 'idle'; this.measure = false; }
+  // Physical switches (NC type: pressed reads HIGH). 'hit' = what the sketch sees with its polarity setting.
+  sliderPhysMm() { return (this.m[0].physPos + this.m[1].physPos) / 2 / this.SPM; }
+  hit(which) {
+    const mm = this.sliderPhysMm(), pressed = which === 'min' ? mm <= 0 : mm >= this.MAX_SWITCH_MM;
+    const raw = pressed ? 1 : 0;
+    return raw === (this.cfg.eslow ? 0 : 1);
+  }
+  homeFail(why) { this.hs = 'idle'; this.measure = false; this.m[0].target = 0; this.m[0].current = 0; this.endMoves(); this.say('E Homing stopped: ' + why); }
+  homingStep(wantIn) {
+    let want = wantIn; const g = this.m[0], c = this.cfg, idle = !this.moveKind;
+    const fast = this.r2s(150), slow = this.r2s(10), maxSeek = Math.max(c.travel, 20) * 1.5 * this.SPM;
+    const mn = this.hit('min'), mx = this.hit('max');
+    switch (this.hs) {
+      case 'clear': if (idle) { if (mn) { this.homeFail("MIN switch still pressed after moving 3 mm away. Check the switch / 'esinvert'."); break; } this.hs = 'fast'; this.seekStart = g.pos; } break;
+      case 'fast': want = -fast;
+        if (mn) { g.current = 0; want = 0; this.hs = 'back'; this.startMove('jog', g.pos + 2 * this.SPM, this.r2s(30)); }
+        else if (this.seekStart - g.pos > maxSeek) this.homeFail("MIN switch not found. Check its wiring, or the motor direction ('invert').");
+        break;
+      case 'back': if (idle) this.hs = 'slow'; break;
+      case 'slow': want = -slow;
+        if (mn) {
+          g.current = 0; want = 0; this.m.forEach(m => m.pos = 0); this.homed = true; this.say('I Homed: 0 mm = MIN switch');
+          if (this.measure) { this.hs = 'mfast'; this.seekStart = 0; } else { this.hs = 'park'; this.startMove('goto', c.margin * this.SPM, this.r2s(150)); }
+        }
+        break;
+      case 'mfast': want = fast;
+        if (mx) { g.current = 0; want = 0; this.hs = 'mback'; this.startMove('jog', g.pos - 2 * this.SPM, this.r2s(30)); }
+        else if (g.pos - this.seekStart > 1000 * this.SPM) this.homeFail('MAX switch not found within 1 m.');
+        break;
+      case 'mback': if (idle) this.hs = 'mslow'; break;
+      case 'mslow': want = slow;
+        if (mx) {
+          g.current = 0; want = 0; c.travel = g.pos / this.SPM; this.measure = false;
+          this.say(`I Measured travel: ${c.travel.toFixed(2)} mm (MIN to MAX switch). Saved.`);
+          this.hs = 'park'; this.startMove('goto', c.margin * this.SPM, this.r2s(150));
+        }
+        break;
+      case 'park': if (idle) this.hs = 'idle'; break;
+    }
+    return want;
+  }
+  homeName() { return this.hs === 'idle' ? (this.homed ? 'homed' : 'not homed') : this.hs.startsWith('m') ? 'measuring' : this.hs === 'park' ? 'parking' : 'homing'; }
+
+  // ---- loop maths (same as the sketch) ----
+  moveTime(d, v, a) { return v * v / a >= d ? 2 * Math.sqrt(d / a) : d / v + v / a; }
+  minLoopTime() { const c = this.cfg; return 2 * (this.moveTime(c.len * this.SPM, this.r2s(300), this.r2s(c.accel)) + c.pause); }
+  effLoopTime() { const v = this.loopSpeed(); return v > 0 ? 2 * (this.moveTime(this.cfg.len * this.SPM, v, this.r2s(this.cfg.accel)) + this.cfg.pause) : 0; }
+  loopSpeed() {
+    if (this.cfg.lrpm > 0) return this.r2s(Math.min(this.cfg.lrpm, 300));
+    const c = this.cfg, a = this.r2s(c.accel), d = c.len * this.SPM, t = c.time / 2 - c.pause;
+    if (d <= 0 || t <= 0 || t * t < 4 * d / a) return 0;
+    return Math.min(a * (t - Math.sqrt(t * t - 4 * d / a)) / 2, this.r2s(300));
+  }
+  startS() { return Math.round(this.cfg.from * this.SPM); }
+  endS() { return Math.round((this.cfg.from + this.cfg.len) * this.SPM); }
+  checkLoop() {
+    const c = this.cfg, lo = c.margin, hi = c.travel - c.margin;
+    if (hi - lo < 1) { this.say(`E Travel ${c.travel.toFixed(1)} mm minus 2 x margin ${c.margin.toFixed(1)} mm leaves no room. Check 'travel' and 'margin'.`); return false; }
+    if (c.len < 0.5) { this.say('E Loop length must be at least 0.5 mm'); return false; }
+    if (c.from < lo - 0.001 || c.from + c.len > hi + 0.001) {
+      this.say(`E Loop ${c.from.toFixed(1)}..${(c.from + c.len).toFixed(1)} mm is outside the safe range ${lo.toFixed(1)}..${hi.toFixed(1)} mm (travel ${c.travel.toFixed(1)}, margin ${c.margin.toFixed(1)}).`);
+      return false;
+    }
+    if (c.lrpm <= 0 && this.loopSpeed() <= 0) {
+      this.say(`E Loop time ${c.time.toFixed(1)} s is too short for ${c.len.toFixed(1)} mm. Minimum is ${this.minLoopTime().toFixed(1)} s with acceleration ${c.accel.toFixed(0)} rpm/s (raise acceleration or length/time).`);
+      return false;
+    }
+    return true;
+  }
+  startMove(kind, to, v) { this.moveKind = kind; this.moveTarget = to; this.moveVmax = v; }
+  loopArrived(now) {
+    const c = this.cfg, timeUp = c.run > 0 && now - this.loopStart >= c.run * 60000;
+    if (this.lp === 'to start') { this.cycleStart = now; this.loopStart = now; this.cycles = 0; this.lp = 'out'; this.startMove('loop', this.endS(), this.loopSpeed()); this.say('I Loop started'); }
+    else if (this.lp === 'out') {
+      if (c.pause > 0) { this.lp = 'pause'; this.pauseNext = 'back'; this.pauseUntil = now + c.pause * 1000; }
+      else { this.lp = 'back'; this.startMove('loop', this.startS(), this.loopSpeed()); }
+    } else if (this.lp === 'back') {
+      this.cycles++; this.lastCycle = (now - this.cycleStart) / 1000; this.cycleStart = now;
+      if (timeUp) { this.endMoves(); this.say(`I Loop finished: ${this.cycles} loops`); return; }
+      if (c.pause > 0) { this.lp = 'pause'; this.pauseNext = 'out'; this.pauseUntil = now + c.pause * 1000; }
+      else { this.lp = 'out'; this.startMove('loop', this.endS(), this.loopSpeed()); }
+    } else if (this.lp === 'finishing') { this.endMoves(); this.say(`I Loop finished: ${this.cycles} loops`); }
+  }
+
+  rampTo(m, want, dt) {
+    const step = this.r2s(this.cfg.accel) * dt;
+    if (want > m.current + step) m.current += step;
+    else if (want < m.current - step) m.current -= step;
+    else m.current = want;
+  }
+
+  loop() {
+    if (!this.alive || this.frozen) return;
+    const now = performance.now();
+    const dt = (now - this.last) / 1000; this.last = now;
+    const c = this.cfg, g = this.m[0];
+    if (!this.driversOn) { this.m.forEach(m => { m.current = 0; m.target = 0; }); this.endMoves(); }
+    else if (this.mode === 0) { this.m.forEach(m => this.rampTo(m, m.target, dt)); }
+    else {
+      let want = g.target;
+      if (this.hs !== 'idle') want = this.homingStep(want);
+      if (this.lp === 'pause') {
+        want = 0;
+        if (now >= this.pauseUntil) {
+          if (this.pauseNext === 'back') { this.lp = 'back'; this.startMove('loop', this.startS(), this.loopSpeed()); }
+          else { this.lp = 'out'; this.startMove('loop', this.endS(), this.loopSpeed()); }
+        }
+      }
+      if (this.lp === 'out' && c.run > 0 && now - this.loopStart >= c.run * 60000) { this.lp = 'finishing'; this.startMove('loop', this.startS(), this.loopSpeed()); }
+      if (this.moveKind && this.lp !== 'pause') {
+        const rem = this.moveTarget - g.pos;
+        if (Math.abs(rem) < 0.5) {
+          g.current = 0; want = 0;
+          if (this.moveKind !== 'loop') { this.endMoves(); this.say(`I Arrived at ${(g.pos / this.SPM).toFixed(2)} mm`); }
+          else this.loopArrived(now);
+        } else {
+          const a = this.r2s(c.accel), creep = Math.min(this.r2s(5), this.moveVmax);
+          want = Math.sign(rem) * Math.max(creep, Math.min(this.moveVmax, Math.sqrt(2 * a * Math.max(0, Math.abs(rem) - 1))));
+        }
+      }
+      this.rampTo(g, want, dt);
+      this.m[1].current = g.current; this.m[1].target = g.target;
+    }
+    for (let i = 0; i < 2; i++)
+      if (this.pendingInv[i] >= 0 && this.m[0].current === 0 && this.m[1].current === 0) { this.setInv(i, !!this.pendingInv[i]); this.pendingInv[i] = -1; }
+    if (this.pendingMode >= 0 && this.m[0].current === 0 && this.m[1].current === 0) {
+      this.endMoves(); this.m.forEach(m => m.target = 0);
+      this.mode = this.pendingMode; this.pendingMode = -1;
+      this.say('I Mode: ' + ['SEPARATE', 'SYNCED', 'LOOP'][this.mode]);
+    }
+    // Step generation (firmware: integer steps/s, target guard and loop limits in the ISR)
+    const speeds = this.mode !== 0 ? [Math.trunc(g.current), Math.trunc(g.current)] : this.m.map(m => Math.trunc(m.current));
+    let delta = speeds.map(v => v * dt);
+    if (this.mode !== 0) {
+      let np = g.pos + delta[0];
+      if (this.moveKind && this.lp !== 'pause') {
+        if ((delta[0] > 0 && np > this.moveTarget && g.pos <= this.moveTarget) || (delta[0] < 0 && np < this.moveTarget && g.pos >= this.moveTarget)) np = this.moveTarget;
+      }
+      if (this.mode === 2 && this.moveKind !== 'jog' && this.hs === 'idle') {
+        const lo = c.margin * this.SPM, hi = (c.travel - c.margin) * this.SPM;
+        if (delta[0] > 0 && g.pos >= hi) np = g.pos; else if (delta[0] > 0 && np > hi) np = Math.max(g.pos, hi);
+        if (delta[0] < 0 && g.pos <= lo) np = g.pos; else if (delta[0] < 0 && np < lo) np = Math.min(g.pos, lo);
+      }
+      delta = [np - g.pos, np - g.pos];
+    }
+    if (c.es) delta = delta.map(d => (d > 0 && this.hit('max')) || (d < 0 && this.hit('min')) ? 0 : d);
+    // End stop hit while moving (not homing): stop and report, like the sketch
+    if (c.es && this.hs === 'idle') {
+      const mn = this.hit('min'), mx = this.hit('max');
+      const into = (mn && this.m.some(m => m.current < 0)) || (mx && this.m.some(m => m.current > 0));
+      if (into && !this.esReported) { this.estop(); this.say(`E ${mn ? 'MIN' : 'MAX'} end stop hit at ${(g.pos / this.SPM).toFixed(2)} mm: motors stopped. Move away from it in the other direction.`); this.esReported = true; }
+      if (!mn && !mx) this.esReported = false;
+    }
+    // Driver diagnostics: a driver without motor power doesn't answer
+    const answered = [true, !this.m2NoPower].map(a => c.diag && a);
+    answered.forEach((a, k) => {
+      if (c.diag && a && !this.diagWas[k]) this.say(`I Driver ${k + 1} answers over UART`);
+      if (c.diag && !a && this.diagWas[k]) this.say(`E Driver ${k + 1} stopped answering: motor power (VIN) lost, or the UA wire came loose`);
+      this.diagWas[k] = a;
+    });
+    this.m.forEach((m, i) => {
+      m.pos += delta[i];
+      const powered = this.driversOn && !(i === 1 && this.m2NoPower);
+      if (powered) m.physPos += delta[i] * (m.inv ? -1 : 1);
+    });
+    // heartbeat safety
+    if (this.hbActive && now - this.lastHb > 1500) {
+      this.hbActive = false;
+      if (this.moving() || this.lp !== 'idle') { this.estop(); this.say('E Lost contact with the control page (no heartbeat for 1.5 s): motors stopped.'); }
+    }
+    if (now - this.lastStatus >= 100) {
+      this.lastStatus = now;
+      const r = m => (m.current * 60 / this.SPR).toFixed(1), v = m => (m.pos / this.SPR).toFixed(3);
+      const left = this.lp !== 'idle' && c.run > 0 ? Math.max(0, c.run * 60 - (now - this.loopStart) / 1000) : -1;
+      const phase = this.lp === 'idle' && this.moveKind ? 'moving' : this.lp;
+      this.say(`S {"up":${Math.floor((now - this.bootAt) / 1000)},"on":${this.driversOn},"accel":${c.accel.toFixed(0)},"mode":${this.mode},"sync":${this.mode !== 0},"switching":${this.pendingMode >= 0},` +
+        `"m":[{"rpm":${r(this.m[0])},"revs":${v(this.m[0])},"inv":${this.pendingInv[0] >= 0 ? this.pendingInv[0] : +this.m[0].inv}},{"rpm":${r(this.m[1])},"revs":${v(this.m[1])},"inv":${this.pendingInv[1] >= 0 ? this.pendingInv[1] : +this.m[1].inv}}],` +
+        `"travel":${c.travel.toFixed(1)},"margin":${c.margin.toFixed(1)},` +
+        `"loop":{"phase":"${phase}","from":${c.from.toFixed(1)},"len":${c.len.toFixed(1)},"time":${c.time.toFixed(1)},"pause":${c.pause.toFixed(1)},"run":${c.run.toFixed(1)},` +
+        `"rpm":${(this.loopSpeed() * 60 / this.SPR).toFixed(1)},"n":${this.cycles},"last":${this.lastCycle.toFixed(1)},"left":${left.toFixed(0)},"min":${this.minLoopTime().toFixed(1)},"lrpm":${c.lrpm.toFixed(1)},"eff":${this.effLoopTime().toFixed(1)}},` +
+        `"es":{"on":${c.es},"low":${c.eslow},"min":${+this.hit('min')},"max":${+this.hit('max')},"homed":${this.homed},"home":"${this.homeName()}"},` +
+        `"light":{"pct":${c.light.toFixed(0)},"n":${c.leds}},` +
+        `"diag":${c.diag},"drv":[` + this.diagWas.map((a, k) => `{"ok":${+a},"otpw":0,"ot":0,"s2g":0,"s2vs":0,"ol":0,"uv":0,"cs":${a ? (this.m[k].current ? 16 : 8) : 0},"stst":${+!this.m[k].current}}`).join(',') + `]}`);
+    }
+  }
+
+  input(text) {
+    if (!this.alive || !this.connected || this.frozen) return;
+    text.split(/[\r\n]+/).filter(Boolean).forEach(l => this.handle(l.trim()));
+  }
+
+  // Same command handling as handle() in steppertest_sync.ino
+  setInv(i, inv) { this.m[i].inv = inv; this.cfg.inv[i] = inv; this.say(`I Motor ${i + 1} direction: ${inv ? 'reversed' : 'normal'}`); }
+  handle(line) {
+    const parts = line.split(/\s+/), cmd = parts[0];
+    const a = parts.slice(1).map(parseFloat);
+    let n = 1; for (const x of a) { if (isNaN(x)) break; n++; }
+    const a1 = a[0] || 0, a2 = a[1] || 0, c = this.cfg, g = this.m[0];
+    const say = l => this.say(l), clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
+    const needDrivers = () => { if (!this.driversOn) { this.driversOn = true; say('I Drivers switched ON'); } };
+
+    if (cmd === 'hb') { this.lastHb = performance.now(); this.hbActive = true; return; }
+    if (cmd === 'speed') {
+      if (n < 2) return say("E 'speed' needs a number, e.g. 'speed 6' or 'speed 1 6'");
+      if (this.mode === 2) return say("E Loop mode: the speed follows from the loop time. Use 'loop ...' and 'go', or switch mode.");
+      if (!this.driversOn) return say("E Drivers are OFF: motors cannot move. Turn them on first ('en 1').");
+      if (this.pendingMode >= 0) return say('E Still switching mode: wait until both motors have stopped.');
+      if (this.moveKind) this.endMoves();
+      const rpm = n >= 3 ? a2 : a1;
+      if (Math.abs(rpm) > 300) say(`W Speed ${rpm.toFixed(1)} rpm is above the limit, using ${rpm > 0 ? 300 : -300} rpm`);
+      if (n === 2) { const t = this.r2s(clamp(a1, -300, 300)); this.m[0].target = t; this.m[1].target = t; }
+      else {
+        if (this.mode !== 0) return say("E Synced mode: one motor can't get its own speed. Use 'speed <rpm>' or switch with 'mode 0'.");
+        const i = Math.trunc(a1) - 1;
+        if (i < 0 || i > 1) return say(`E Unknown motor ${Math.trunc(a1)}: use 1 or 2`);
+        this.m[i].target = this.r2s(clamp(a2, -300, 300));
+      }
+    }
+    else if (cmd === 'mode' || cmd === 'sync') {
+      if (n < 2 || a1 < 0 || a1 > (cmd === 'sync' ? 1 : 2)) return say("E 'mode' needs 0 (separate), 1 (synced) or 2 (loop)");
+      const want = Math.trunc(a1);
+      if (want === this.mode && this.pendingMode < 0) return say('OK');
+      this.m.forEach(m => m.target = 0); this.endMoves(); this.pendingMode = want;
+    }
+    else if (cmd === 'loop') {
+      if (n < 4) return say("E 'loop' needs: from_mm length_mm loop_s [pause_s] [run_min], e.g. 'loop 5 30 40 0 0'");
+      const old = { ...c };
+      c.from = a[0]; c.len = a[1]; c.time = a[2];
+      if (n >= 5) c.pause = Math.max(0, a[3]);
+      if (n >= 6) c.run = Math.max(0, a[4]);
+      if (!this.checkLoop()) { Object.assign(c, old); return; }
+      const v = this.loopSpeed();
+      say(`I Loop ${c.from.toFixed(1)}..${(c.from + c.len).toFixed(1)} mm, ${c.time.toFixed(1)} s per loop, pause ${c.pause.toFixed(1)} s, run ${c.run > 0 ? c.run.toFixed(1) + ' min' : 'until stopped'}: top speed ${(v * 60 / this.SPR).toFixed(1)} rpm (${(v / this.SPM).toFixed(2)} mm/s)`);
+      if (this.lp === 'out') this.startMove('loop', this.endS(), v);
+      else if (['back', 'to start', 'finishing'].includes(this.lp)) this.startMove('loop', this.startS(), v);
+    }
+    else if (cmd === 'loopspeed') {
+      if (n < 2 || a1 < 0) return say("E 'loopspeed' needs rpm (0 = use the loop time)");
+      if (a1 > 300) say('W Limited to 300 rpm');
+      c.lrpm = Math.min(a1, 300);
+      if (this.moveKind === 'loop') this.moveVmax = this.loopSpeed();
+    }
+    else if (cmd === 'light') {
+      if (n < 2) return say("E 'light' needs a brightness 0..100 %");
+      c.light = Math.min(100, Math.max(0, a1));
+    }
+    else if (cmd === 'leds') {
+      if (n < 2 || a1 < 1 || a1 > 300) return say("E 'leds' needs 1..300");
+      c.leds = Math.round(a1);
+    }
+    else if (cmd === 'endstops' || cmd === 'esinvert' || cmd === 'diag') {
+      if (n < 2) return say(`E '${cmd}' needs 0 or 1`);
+      if (cmd === 'endstops') { c.es = a1 !== 0; if (!c.es) this.homed = false; say(c.es ? 'I End stops ON: press each switch and check the page shows it' : 'I End stops OFF'); }
+      else if (cmd === 'esinvert') c.eslow = a1 !== 0;
+      else c.diag = a1 !== 0;
+    }
+    else if (cmd === 'home' || cmd === 'measure') {
+      if (!c.es) return say("E End stops are off. Turn them on first ('endstops 1').");
+      if (this.mode === 0) return say('E Homing needs synced or loop mode, so both motors move together.');
+      if (this.lp !== 'idle' || this.moving()) return say('E Stop the motors first');
+      needDrivers(); this.endMoves(); g.target = 0;
+      this.measure = cmd === 'measure';
+      if (this.hit('min')) { this.hs = 'clear'; this.startMove('jog', g.pos + 3 * this.SPM, this.r2s(30)); }
+      else { this.hs = 'fast'; this.seekStart = g.pos; }
+      say(this.measure ? 'I Measuring: homing to MIN, then moving to MAX' : 'I Homing: moving to the MIN switch');
+    }
+    else if (cmd === 'go') {
+      if (this.mode !== 2) return say("E 'go' only works in loop mode ('mode 2')");
+      if (c.es && !this.homed) return say("E Home first (button 'Home' or 'home'), so 0 mm is at the MIN switch.");
+      if (this.hs !== 'idle') return say("E Still homing: wait until it's done.");
+      if (this.pendingMode >= 0) return say('E Still switching mode: wait until stopped.');
+      if (!this.checkLoop()) return;
+      needDrivers();
+      this.lp = 'to start';
+      if (Math.abs(g.pos - this.startS()) < 0.5) this.loopArrived(performance.now());
+      else { say(`I Moving to the loop start (${c.from.toFixed(1)} mm) first`); this.startMove('loop', this.startS(), this.loopSpeed()); }
+    }
+    else if (cmd === 'goto' || cmd === 'jog') {
+      if (n < 2) return say(cmd === 'goto' ? "E 'goto' needs a position in mm" : "E 'jog' needs a distance in mm, e.g. 'jog -1'");
+      if (this.mode === 0) return say(`E '${cmd}' needs synced or loop mode`);
+      if (this.lp !== 'idle') return say('E Stop the loop first');
+      needDrivers(); g.target = 0;
+      if (cmd === 'goto') {
+        const lo = c.margin, hi = c.travel - c.margin, t = clamp(a1, lo, hi);
+        if (t !== a1) say(`W ${a1.toFixed(2)} mm is outside the safe range ${lo.toFixed(1)}..${hi.toFixed(1)} mm: going to ${t.toFixed(2)} mm`);
+        this.startMove('goto', Math.round(t * this.SPM), this.r2s(150));
+      } else this.startMove('jog', g.pos + Math.round(a1 * this.SPM), this.r2s(150));
+    }
+    else if (cmd === 'stop') {
+      this.m.forEach(m => m.target = 0); if (this.moveKind || this.lp !== 'idle') this.endMoves();
+      if (this.hs !== 'idle') { this.hs = 'idle'; this.measure = false; say('W Homing cancelled'); }
+    }
+    else if (cmd === 'estop') this.estop();
+    else if (cmd === 'en') {
+      if (n < 2) return say("E 'en' needs 0 (off) or 1 (on)");
+      this.driversOn = a1 !== 0;
+      say(this.driversOn ? 'I Drivers ON (EN pins low)' : 'I Drivers OFF (EN pins high): motors are free');
+    }
+    else if (cmd === 'accel') {
+      if (n < 2 || a1 <= 0) return say("E 'accel' needs a positive number in rpm/s");
+      if (a1 < 1 || a1 > 5000) say('W Acceleration limited to 1..5000 rpm/s');
+      c.accel = clamp(a1, 1, 5000);
+    }
+    else if (cmd === 'travel' || cmd === 'margin') {
+      if (n < 2 || a1 < 0) return say(`E '${cmd}' needs a number in mm`);
+      if (this.lp !== 'idle') return say('E Stop the loop first');
+      c[cmd] = a1;
+      say(`I Safe range now ${c.margin.toFixed(1)}..${(c.travel - c.margin).toFixed(1)} mm`);
+    }
+    else if (cmd === 'zero') {
+      if (this.moving()) return say("E Stop the motors first, then 'zero'");
+      this.m.forEach(m => m.pos = 0); this.homed = false; say('I Position set to 0 mm');
+    }
+    else if (cmd === 'invert') {
+      const i = Math.trunc(a1) - 1;
+      if (i < 0 || i > 1) return say(`E Unknown motor ${Math.trunc(a1)}: use 1 or 2`);
+      if (n < 3) return say("E 'invert' needs a motor and 0/1, e.g. 'invert 2 1'");
+      if (this.moving()) {
+        this.pendingInv[i] = +(a2 !== 0);
+        this.m.forEach(m => m.target = 0); this.endMoves();
+        if (this.hs !== 'idle') { this.hs = 'idle'; this.measure = false; say('W Homing cancelled'); }
+        say(`I Motor ${i + 1}: stopping, then reversing`);
+      } else { this.pendingInv[i] = -1; this.setInv(i, a2 !== 0); }
+    }
+    else return say(`E Unknown command '${cmd}'. Valid: mode, speed, loop, go, stop, estop, goto, jog, zero, travel, margin, en, accel, invert, endstops, esinvert, home, measure, diag, light, leds`);
+    say('OK');
+  }
+}
+
+// ---------- Twin drawing ----------
+function buildTwin() {
+  $('twin').innerHTML = [1, 2].map(i => `
+    <svg viewBox="0 0 300 165" id="tw${i}">
+      <text x="10" y="20" font-size="14" font-weight="600" fill="#1d2330">Motor ${i}</text>
+      <text x="290" y="20" font-size="12" text-anchor="end" fill="#6b7280" id="tw${i}state"></text>
+      <circle cx="70" cy="95" r="42" fill="#e5e7eb" stroke="#9ca3af" stroke-width="2"/>
+      <g id="tw${i}rotor"><circle cx="70" cy="95" r="30" fill="#fff" stroke="#6b7280"/>
+        <line x1="70" y1="95" x2="70" y2="67" stroke="#2563eb" stroke-width="5" stroke-linecap="round"/></g>
+      <circle cx="70" cy="95" r="4" fill="#374151"/>
+      <text x="70" y="155" font-size="12" text-anchor="middle" fill="#6b7280" id="tw${i}rpm"></text>
+      <text x="122" y="62" font-size="26" text-anchor="middle" id="tw${i}spin"></text>
+      <text x="200" y="145" font-size="13" font-weight="600" text-anchor="middle" id="tw${i}dir"></text>
+      <text x="200" y="70" font-size="12" fill="#6b7280" text-anchor="middle" id="tw${i}lbl">position</text>
+      <text x="200" y="95" font-size="20" font-weight="600" text-anchor="middle" fill="#1d2330" id="tw${i}mm"></text>
+      <text x="200" y="115" font-size="12" fill="#6b7280" text-anchor="middle" id="tw${i}rev"></text>
+    </svg>`).join('');
+}
+let liveSt = null, liveT = 0;
+// What to draw: simulator (real shaft incl. faults) or real hardware (estimated from step commands)
+function twinData() {
+  if (sim) {
+    $('twinTitle').textContent = 'Digital twin';
+    return sim.m.map((m, k) => {
+      const powered = sim.alive && !sim.frozen && sim.driversOn && !(k === 1 && sim.m2NoPower);
+      const rpm = powered ? m.current * 60 / 1600 * (m.inv ? -1 : 1) : 0;
+      const state = !sim.alive ? 'board off' : sim.frozen ? 'board frozen' : !sim.driversOn ? 'driver off (free)' :
+        (k === 1 && sim.m2NoPower) ? 'NO MOTOR POWER' : 'powered';
+      return { revs: m.physPos / 1600, rpm, state, bad: k === 1 && sim.m2NoPower };
+    });
+  }
+  $('twinTitle').textContent = 'Motion';
+  if (!writer || !liveSt) return null;
+  const dt = Math.min(0.15, (performance.now() - liveT) / 1000);     // smooth between 100 ms status lines
+  return liveSt.m.map(m => {
+    const sgn = m.inv ? -1 : 1;
+    const rpm = (liveSt.on ? m.rpm : 0) * sgn;
+    return { revs: m.revs * sgn + rpm / 60 * dt, rpm, state: liveSt.on ? 'from step commands' : 'driver off (free)', bad: false };
+  });
+}
+
+function drawTwin() {
+  const data = twinData();
+  const tag = $('twinTag');
+  if (sim) { tag.textContent = 'simulation'; tag.style.background = '#7c3aed'; }
+  else if (data) { tag.textContent = 'live hardware'; tag.style.background = 'var(--green)'; }
+  else { tag.textContent = 'not connected'; tag.style.background = '#9ca3af'; }
+  $('faultBox').classList.toggle('hidden', !sim);
+  $('tw1lbl').textContent = $('tw2lbl').textContent = sim ? 'shaft (real)' : 'position (estimated)';
+  [0, 1].forEach(k => {
+    const i = k + 1, d = data ? data[k] : { revs: 0, rpm: 0, state: '–', bad: false };
+    const mm = d.revs * 2;                                           // TR8x2: 2 mm per revolution
+    $('tw' + i + 'rotor').setAttribute('transform', `rotate(${(d.revs * 360) % 360} 70 95)`);
+    $('tw' + i + 'mm').textContent = data ? mm.toFixed(2) + ' mm' : '–';
+    $('tw' + i + 'rev').textContent = data ? d.revs.toFixed(2) + ' rev' : '';
+    $('tw' + i + 'rpm').textContent = data ? Math.abs(d.rpm).toFixed(1) + ' rpm' : '';
+    const moving = Math.abs(d.rpm) > 0.05, fwd = d.rpm > 0;
+    const col = !moving ? '#6b7280' : fwd ? '#2563eb' : '#ea580c';
+    $('tw' + i + 'spin').textContent = moving ? (fwd ? '↻' : '↺') : '';
+    $('tw' + i + 'spin').setAttribute('fill', col);
+    $('tw' + i + 'dir').textContent = !data ? '' : !moving ? '■ stopped' : fwd ? '→ forward (+) · inward' : '← reverse (−) · outward';
+    $('tw' + i + 'dir').setAttribute('fill', col);
+    $('tw' + i + 'state').textContent = d.state;
+    $('tw' + i + 'state').setAttribute('fill', d.bad ? '#dc2626' : '#6b7280');
+  });
+  const x1 = data ? data[0].revs * 2 : 0, x2 = data ? data[1].revs * 2 : 0;
+  drawSlider(x1, x2, data);
+  drawPetal((x1 + x2) / 2);
+  requestAnimationFrame(drawTwin);
+}
+
+// One slider driven by both lead screws. Skew = difference between the two ends.
+let rackLevel = 0;
+function drawSlider(x1, x2, data) {
+  const cfg = sim ? sim.cfg : liveSt ? { travel: liveSt.travel, margin: liveSt.margin, from: liveSt.loop.from, len: liveSt.loop.len } : null;
+  const T = cfg && cfg.travel > 0 ? cfg.travel : 40;
+  const X = mm => 40 + Math.max(-T * 0.05, Math.min(T * 1.05, mm)) / T * 540;
+  $('slTravel').textContent = T.toFixed(0) + ' mm';
+  const es = sim ? { on: sim.cfg.es, min: sim.hit('min'), max: sim.hit('max') } : liveSt && liveSt.es;
+  ['Min', 'Max'].forEach(w => {
+    const el = $('es' + w + 'Mark'), hit = es && es[w.toLowerCase()];
+    el.style.display = es && es.on ? '' : 'none';
+    el.setAttribute('fill', hit ? '#dc2626' : '#9ca3af');
+  });
+  if (sim) $('esMaxMark').setAttribute('x', X(sim.MAX_SWITCH_MM));
+  const M = cfg ? cfg.margin : 0;
+  $('slMarL').setAttribute('x', 40); $('slMarL').setAttribute('width', Math.max(0, X(M) - 40));
+  $('slMarR').setAttribute('x', X(T - M)); $('slMarR').setAttribute('width', Math.max(0, 580 - X(T - M)));
+  const showLoopRange = cfg && curMode === 2;
+  $('slLoop').classList.toggle('hidden', !showLoopRange);
+  if (showLoopRange) { $('slLoop').setAttribute('x', X(cfg.from)); $('slLoop').setAttribute('width', Math.max(0, X(cfg.from + cfg.len) - X(cfg.from))); }
+  const w = 8;
+  $('slCar').setAttribute('points', `${X(x1) - w},22 ${X(x1) + w},22 ${X(x2) + w},98 ${X(x2) - w},98`);
+  const skew = Math.abs(x1 - x2);
+  const lvl = skew > 2 ? 2 : skew > 0.5 ? 1 : 0;
+  $('slCar').setAttribute('fill', lvl === 2 || x1 < 0 || x2 < 0 || x1 > T || x2 > T ? '#dc2626' : lvl ? '#f59e0b' : '#2563eb');
+  [[1, x1, data && data[0]], [2, x2, data && data[1]]].forEach(([i, x, d]) => {
+    const el = $('slArr' + i), mv = d && Math.abs(d.rpm) > 0.05;
+    el.setAttribute('x', X(x));
+    el.textContent = mv ? (d.rpm > 0 ? '▶' : '◀') : '';
+    el.setAttribute('fill', mv && d.rpm < 0 ? '#ea580c' : '#2563eb');
+  });
+  $('sliderTxt').textContent = data ? `slider ${((x1 + x2) / 2).toFixed(2)} mm · skew ${skew.toFixed(2)} mm` : '';
+  $('sliderTxt').style.color = lvl === 2 ? 'var(--red)' : lvl ? '#b45309' : '';
+  // Warn once per level change
+  if (data && lvl !== rackLevel) {
+    if (lvl === 0) clearAlert('rack');
+    else showAlert('rack', lvl === 2 ? 'err' : 'warn',
+      `Slider is skewed: motor 1 and motor 2 differ by ${skew.toFixed(2)} mm.`,
+      'Both motors drive the same slider, so they should move together. Use Synced mode, or bring them back level in Separate mode.');
+    rackLevel = lvl;
+  }
+  if (!data && rackLevel) { clearAlert('rack'); rackLevel = 0; }
+}
+
+function drawPetal(x) {                                   // slider travel in mm toward the fixed end
+  const L = Math.max(100, +$('petalL').value || 600);
+  const d = L - x;                                        // distance fixed end -> slider
+  const W = 560, scale = W / L, cx = 300;                 // flat petal fills the width
+  const ax = cx - L / 2 * scale, bx = cx + L / 2 * scale - x * scale;
+  let h = 0, note;
+  if (d >= L) note = d > L + 0.01 ? 'STRETCHED: slider is past the flat position' : 'flat';
+  else if (d <= 0) note = 'slider reached the fixed end';
+  else { h = 2 / Math.PI * Math.sqrt(d * (L - d)); note = 'bulge ≈ ' + h.toFixed(0) + ' mm'; }
+  const hp = Math.min(h * scale, 105);
+  let path = '';
+  for (let k = 0; k <= 40; k++) {
+    const t = k / 40, x = ax + (bx - ax) * t, y = 120 - hp / 2 * (1 - Math.cos(2 * Math.PI * t));
+    path += (k ? 'L' : 'M') + x.toFixed(1) + ' ' + y.toFixed(1);
+  }
+  $('petalPath').setAttribute('d', path);
+  $('petalPath').setAttribute('stroke', d > L + 0.01 || d <= 0 ? '#dc2626' : '#ec4899');
+  $('slA').setAttribute('x', ax - 11); $('slA').setAttribute('fill', '#6b7280');   // fixed end
+  $('slB').setAttribute('x', bx - 11);                                              // slider
+  $('petalTxt').textContent = `gap d = ${d.toFixed(1)} mm · d/L = ${(d / L).toFixed(3)} · ${note}`;
+}
+
+function startSim() {
+  if (sim) sim.kill();
+  $('fFreeze').textContent = 'Freeze board';
+  sim = new SimBoard(line => handleLine(line));
+  const dec = new TextDecoder();
+  writer = { write: async b => sim.input(dec.decode(b)), releaseLock() {} };
+  port = { sim: true, close: async () => {} };
+  ['open', 'usblost', 'notconn', 'nostatus', 'stale', 'oldsketch'].forEach(clearAlert);
+  pending = []; lastUp = -1; warnedOld = false; anyData = false; loopFilled = false;
+  setControls(true);
+  setStatus('usb', 'ok', 'SIMULATED', 'digital twin, no hardware');
+  setStatus('sketch', 'warn', 'waiting for data…');
+  log('Simulator started (digital twin)');
+
+  $('fM2').checked = false;
+  hbTimer = setInterval(() => send('hb'), 500);
+  lastStatus = 0;
+  setTimeout(checkStatus, 2500);
+  sim.boot('usb');
+}
+
+$('fUnplug').onclick = () => { sim.unplug(); connectionLost(); };
+$('fBrown').onclick = () => {
+  const s0 = sim; s0.kill();
+  setTimeout(() => { if (sim === s0) { lastUp = 1e9; s0.boot('brownout'); } }, 300);
+};
+$('fFreeze').onclick = () => {
+  sim.frozen = !sim.frozen;
+  $('fFreeze').textContent = sim.frozen ? 'Unfreeze board' : 'Freeze board';
+};
+$('fM2').onchange = e => { sim.m2NoPower = e.target.checked; };
+
+buildTwin();
+requestAnimationFrame(drawTwin);
+</script>
+</body>
+</html>
